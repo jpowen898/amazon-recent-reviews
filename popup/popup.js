@@ -1,4 +1,4 @@
-// Toolbar popup: asks the Amazon tab for its products, then shows one product's recent average,
+// Toolbar popup: asks the shop's tab for its products, then shows one product's recent average,
 // trend and plot. On a search page it starts with a list of the results.
 (() => {
   const RR = globalThis.RecentReviews;
@@ -22,7 +22,7 @@
     $("detail").hidden = name !== "detail";
   }
 
-  const productTitle = (product) => product.title || product.asin;
+  const productTitle = (product) => product.title || product.id;
 
   function trendText(trend) {
     if (!trend) return ["Not enough reviews to judge a trend."];
@@ -73,17 +73,17 @@
     $("back").hidden = page.kind !== "search";
     $("title").textContent = productTitle({ ...selected, title: selected.title || entry.title });
 
-    const amazon = selected.amazon?.rating ? selected.amazon : (entry.amazon ?? {});
+    const store = selected.store?.rating ? selected.store : (entry.store ?? {});
     $("recent").textContent = summary.average.toFixed(1);
     $("recent-label").textContent = `Latest ${summary.count} reviews`;
-    $("amazon").textContent = amazon.rating?.toFixed(1) ?? "–";
-    $("amazon-label").textContent = amazon.count
-      ? `Amazon, ${amazon.count.toLocaleString()} ratings`
-      : "Amazon's rating";
+    $("store").textContent = store.rating?.toFixed(1) ?? "–";
+    $("store-label").textContent = store.count
+      ? `${page.site}, ${store.count.toLocaleString()} ratings`
+      : `${page.site}'s rating`;
     $("trend").replaceChildren(...trendText(summary.trend));
 
-    const window = RR.drawChart($("chart"), summary.used, amazon.rating);
-    const reference = amazon.rating ? ` Dashed: Amazon's ${amazon.rating.toFixed(1)}.` : "";
+    const window = RR.drawChart($("chart"), summary.used, store.rating);
+    const reference = store.rating ? ` Dashed: ${page.site}'s ${store.rating.toFixed(1)}.` : "";
     $("caption").textContent = window
       ? `Dots: reviews. Line: average of the last ${window}.${reference}`
       : "Not enough dated reviews to plot.";
@@ -104,7 +104,7 @@
       showView(null);
     }
     showMessage("Loading reviews…");
-    port.postMessage({ asin: product.asin, force });
+    port.postMessage({ id: product.id, force });
   }
 
   async function renderList() {
@@ -113,11 +113,11 @@
     showView(page.products.length ? "list" : null);
     const entries = await RR.getEntries(
       page.host,
-      page.products.map((p) => p.asin),
+      page.products.map((p) => p.id),
     );
     $("products").replaceChildren(
       ...page.products.map((product) => {
-        const cached = entries.get(product.asin);
+        const cached = entries.get(product.id);
         const { average, count } = RR.summarize(cached?.reviews ?? [], settings.reviews);
         const button = document.createElement("button");
         const name = document.createElement("span");
@@ -126,7 +126,7 @@
         const scores = document.createElement("span");
         scores.className = "scores";
         const recent = count ? `recent ${average.toFixed(1)} (${count})` : "recent –";
-        scores.textContent = `${recent} · Amazon ${product.amazon.rating.toFixed(1)}`;
+        scores.textContent = `${recent} · ${page.site} ${product.store.rating.toFixed(1)}`;
         button.append(name, scores);
         button.addEventListener("click", () => select(product));
         const item = document.createElement("li");
@@ -141,11 +141,11 @@
       page = message;
       return page.kind === "product" ? select(page.products[0]) : renderList();
     }
-    if (message.type === "entry" && message.entry.asin === selected?.asin) {
+    if (message.type === "entry" && message.entry.id === selected?.id) {
       entry = message.entry;
       renderEntry(message.loading);
     }
-    if (message.type === "error" && message.asin === selected?.asin) showMessage(`${message.text}.`);
+    if (message.type === "error" && message.id === selected?.id) showMessage(`${message.text}.`);
   }
 
   function bindSettings() {
@@ -179,7 +179,9 @@
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
       showView(null);
-      showMessage("Open an Amazon product or search page to see its recent reviews. If this is one, reload it.");
+      showMessage(
+        "Open an Amazon or Walmart product or search page to see its recent reviews. If this is one, reload it.",
+      );
     });
   }
 

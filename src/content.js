@@ -1,29 +1,21 @@
-// Runs on Amazon pages: adds a recent-average badge beside each rating and answers the popup.
+// Runs on shop pages, after the module for that shop has set RR.site: adds a recent-average badge beside each rating and answers the popup.
 (() => {
   const RR = globalThis.RecentReviews;
+  const { site } = RR;
 
   const SEARCH_CONCURRENCY = 2;
   const ERROR_TEXT = {
-    signin: "Sign in to Amazon to see recent reviews",
-    blocked: "Amazon is limiting requests. Paused for a few minutes",
-    layout: "Couldn't read Amazon's review page",
-    network: "Couldn't reach Amazon's review page",
+    signin: `Sign in to ${site.name} to see recent reviews`,
+    blocked: `${site.name} is limiting requests. Paused for a few minutes`,
+    layout: `Couldn't read ${site.name}'s review page`,
+    network: `Couldn't reach ${site.name}'s review page`,
   };
 
   let settings;
   let active = 0;
-  const badges = new Map(); // badge element -> { asin, limit, card }
+  const badges = new Map(); // badge element -> { id, limit, card }
   const visible = new Set(); // search badges on screen
   const waiting = new Set(); // search badges still to load
-
-  const productAsin = () =>
-    location.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d|product-reviews)\/([A-Z0-9]{10})/)?.[1] ??
-    document.querySelector("#averageCustomerReviews[data-asin]")?.dataset.asin;
-
-  const searchCards = () =>
-    [...document.querySelectorAll('[data-component-type="s-search-result"][data-asin]')].filter(
-      (card) => card.dataset.asin,
-    );
 
   function describe({ count, average, trend }) {
     const lines = [`Average of the ${count} most recent written reviews: ${average.toFixed(2)}`];
@@ -65,9 +57,9 @@
   }
 
   async function loadBadge(badge) {
-    const { asin, limit } = badges.get(badge);
+    const { id, limit } = badges.get(badge);
     try {
-      const entry = await RR.load(asin, limit);
+      const entry = await RR.load(id, limit);
       if (badges.has(badge)) showEntry(badge, entry, false);
     } catch (error) {
       if (badges.has(badge)) showError(badge, error);
@@ -97,9 +89,9 @@
     pump();
   });
 
-  function addBadge(asin, limit, card) {
+  function addBadge(id, limit, card) {
     const badge = document.createElement("span");
-    badges.set(badge, { asin, limit, card });
+    badges.set(badge, { id, limit, card });
     setBadge(badge, "loading", "Recent …", "Loading recent reviews");
     return badge;
   }
@@ -113,33 +105,25 @@
     badge.remove();
   }
 
-  // The page can repeat its rating further down; the first one is by the title.
-  function placeByRating(badge) {
-    const rating = document.querySelector("#acrPopover");
-    const block = rating.closest("#averageCustomerReviews");
-    if (block) return block.append(badge);
-    const count = document.querySelector("#acrCustomerReviewText");
-    (count?.closest("a") ?? count ?? rating).after(badge);
-  }
-
   function scanProduct() {
-    const asin = productAsin();
-    if (!asin || !document.querySelector("#acrPopover")) return;
+    const id = site.productId();
+    if (!id || !site.productRating()) return;
     const current = [...badges].find(([, info]) => !info.card);
-    if (current?.[1].asin === asin && current[0].isConnected) return;
+    if (current?.[1].id === id && current[0].isConnected) return;
     if (current) removeBadge(current[0]);
-    const badge = addBadge(asin, settings.reviews);
-    placeByRating(badge);
+    const badge = addBadge(id, settings.reviews);
+    site.placeBadge(badge);
     loadBadge(badge);
   }
 
   async function scanSearch() {
     if (!settings.searchReviews) return;
     const added = [];
-    for (const card of searchCards()) {
-      const row = card.querySelector('[data-cy="reviews-block"] .a-row');
-      if (!row?.querySelector(".a-icon-alt") || card.querySelector(".rr-badge")) continue;
-      const badge = addBadge(card.dataset.asin, settings.searchReviews, card);
+    for (const card of site.searchCards()) {
+      const id = site.cardId(card);
+      const row = site.cardRating(card);
+      if (!id || !row || card.querySelector(".rr-badge")) continue;
+      const badge = addBadge(id, settings.searchReviews, card);
       row.append(badge);
       added.push(badge);
     }
@@ -147,12 +131,12 @@
 
     const entries = await RR.getEntries(
       location.host,
-      added.map((badge) => badges.get(badge).asin),
+      added.map((badge) => badges.get(badge).id),
     );
     for (const badge of added) {
       const info = badges.get(badge);
       if (!info) continue;
-      const entry = entries.get(info.asin);
+      const entry = entries.get(info.id);
       if (entry) {
         // A product already opened has more reviews cached than a search result needs.
         info.limit = Math.max(info.limit, Math.min(entry.reviews.length, settings.reviews));
@@ -165,33 +149,25 @@
   }
 
   function scan() {
-    for (const badge of [...badges.keys()]) if (!badge.isConnected) removeBadge(badge);
+    for (const [badge, { id, card }] of [...badges]) {
+      // Shops can reuse a card's element for a different product.
+      if (!badge.isConnected || (card && site.cardId(card) !== id)) removeBadge(badge);
+    }
     scanProduct();
     scanSearch();
   }
 
-  function amazonRating(root) {
-    const count =
-      root.querySelector("#acrCustomerReviewText")?.getAttribute("aria-label") ??
-      root.querySelector('[data-cy="reviews-block"] a[aria-label$="ratings"]')?.getAttribute("aria-label");
-    return {
-      rating: RR.parseRating(root.querySelector("#acrPopover .a-icon-alt, [data-cy] .a-icon-alt")?.textContent),
-      count: RR.parseCount(count),
-    };
-  }
-
   // What the popup needs to know about this tab: one product, or the rated search results.
   function describePage() {
-    const asin = productAsin();
-    if (asin) {
-      const title = document.querySelector("#productTitle")?.textContent.trim();
-      return { kind: "product", products: [{ asin, title, amazon: amazonRating(document) }] };
+    const id = site.productId();
+    if (id) {
+      return { kind: "product", products: [{ id, title: site.productTitle(), store: site.storeRating(document) }] };
     }
     const products = new Map();
-    for (const card of searchCards()) {
-      const amazon = amazonRating(card);
-      const title = card.querySelector('[data-cy="title-recipe"] h2')?.textContent.trim();
-      if (amazon.rating) products.set(card.dataset.asin, { asin: card.dataset.asin, title, amazon });
+    for (const card of site.searchCards()) {
+      const id = site.cardId(card);
+      const store = site.storeRating(card);
+      if (id && store.rating) products.set(id, { id, title: site.cardTitle(card), store });
     }
     return { kind: "search", products: [...products.values()] };
   }
@@ -208,20 +184,20 @@
     };
     const stop = RR.onUpdate((entry, loading) => post({ type: "entry", entry, loading }));
     port.onDisconnect.addListener(stop);
-    port.onMessage.addListener(async ({ asin, force }) => {
+    port.onMessage.addListener(async ({ id, force }) => {
       try {
-        post({ type: "entry", entry: await RR.load(asin, settings.reviews, { force }), loading: false });
+        post({ type: "entry", entry: await RR.load(id, settings.reviews, { force }), loading: false });
       } catch (error) {
-        post({ type: "error", asin, text: ERROR_TEXT[error.code] ?? String(error) });
+        post({ type: "error", id, text: ERROR_TEXT[error.code] ?? String(error) });
       }
     });
-    post({ type: "page", host: location.host, ...describePage() });
+    post({ type: "page", host: location.host, site: site.name, ...describePage() });
   }
 
   async function start() {
     settings = await RR.getSettings();
     RR.onUpdate((entry, loading) => {
-      for (const [badge, info] of badges) if (info.asin === entry.asin) showEntry(badge, entry, loading);
+      for (const [badge, info] of badges) if (info.id === entry.id) showEntry(badge, entry, loading);
     });
     chrome.runtime.onConnect.addListener(servePopup);
     chrome.storage.onChanged.addListener(async (changes) => {
@@ -231,7 +207,11 @@
       scan();
     });
 
-    // Amazon swaps page content in place when changing variants, filters or result pages.
+    if (site.waitForLoad && document.readyState !== "complete") {
+      await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));
+    }
+
+    // Shops swap page content in place when changing variants, filters or result pages.
     let timer = null;
     new MutationObserver(() => {
       timer ??= setTimeout(() => {

@@ -1,12 +1,19 @@
 {
   "manifest_version": 3,
-  "name": "Recent Reviews for Amazon",
-  "version": "0.1.0",
-  "description": "Shows the average of a product's most recent reviews next to Amazon's rating, and plots how it changes over time.",
+  "name": "Recent Reviews for Amazon and Walmart",
+  "version": "0.2.0",
+  "description": "Shows the average of a product's most recent reviews next to the shop's rating, and plots how it changes over time.",
   "minimum_chrome_version": "111",
   "permissions": ["storage", "unlimitedStorage"],
-  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
-  "action": { "default_popup": "popup/popup.html", "default_title": "Recent Reviews" },
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Recent Reviews"
+  },
   "content_scripts": [
     {
       "matches": [
@@ -15,7 +22,27 @@
         "https://www.amazon.co.uk/*",
         "https://www.amazon.com.au/*"
       ],
-      "js": ["src/stats.js", "src/store.js", "src/amazon.js", "src/loader.js", "src/content.js"],
+      "js": [
+        "src/stats.js",
+        "src/store.js",
+        "src/request.js",
+        "src/loader.js",
+        "src/sites/amazon.js",
+        "src/content.js"
+      ],
+      "css": ["src/content.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.walmart.com/*"],
+      "js": [
+        "src/stats.js",
+        "src/store.js",
+        "src/request.js",
+        "src/loader.js",
+        "src/sites/walmart.js",
+        "src/content.js"
+      ],
       "css": ["src/content.css"],
       "run_at": "document_idle"
     }

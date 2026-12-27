@@ -9,7 +9,7 @@
   const CACHE_PREFIX = "product:";
 
   const local = () => chrome.storage.local;
-  const cacheKey = (host, asin) => `${CACHE_PREFIX}${host}:${asin}`;
+  const cacheKey = (host, id) => `${CACHE_PREFIX}${host}:${id}`;
 
   async function getSettings() {
     const { settings } = await local().get("settings");
@@ -20,13 +20,18 @@
     await local().set({ settings: { ...(await getSettings()), ...changes } });
   }
 
-  // Returns a Map of ASIN to cached entry for the products that have one.
-  async function getEntries(host, asins) {
-    const found = await local().get(asins.map((asin) => cacheKey(host, asin)));
-    return new Map(Object.values(found).map((entry) => [entry.asin, entry]));
+  // Returns a Map of product id to cached entry for the products that have one.
+  async function getEntries(host, ids) {
+    const found = await local().get(ids.map((id) => cacheKey(host, id)));
+    return new Map(
+      ids.flatMap((id) => {
+        const entry = found[cacheKey(host, id)];
+        return entry ? [[id, { ...entry, id }]] : [];
+      }),
+    );
   }
 
-  const saveEntry = (host, entry) => local().set({ [cacheKey(host, entry.asin)]: entry });
+  const saveEntry = (host, entry) => local().set({ [cacheKey(host, entry.id)]: entry });
 
   const hasEnough = (entry, limit) => entry.exhausted || entry.reviews.length >= limit;
   const isFresh = (entry) => Date.now() - entry.fetchedAt < FRESH_FOR;

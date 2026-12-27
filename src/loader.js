@@ -1,9 +1,10 @@
-// Combines the cache with Amazon requests: serves cached reviews when fresh, and otherwise
+// Combines the cache with requests to the shop: serves cached reviews when fresh, and otherwise
 // fetches only the pages that are missing.
 (() => {
   const RR = (globalThis.RecentReviews ??= {});
 
   const PAUSE_AFTER_BLOCK = 10 * 60e3;
+  const PAUSE_KEY = `pausedUntil:${location.host}`;
   const MAX_PAGES = 60;
 
   const running = new Map();
@@ -12,14 +13,14 @@
 
   async function checkAllowed() {
     if (signedOut) throw new RR.ReviewError("signin");
-    const { pausedUntil = 0 } = await chrome.storage.local.get("pausedUntil");
-    if (Date.now() < pausedUntil) throw new RR.ReviewError("blocked");
+    const paused = await chrome.storage.local.get(PAUSE_KEY);
+    if (Date.now() < paused[PAUSE_KEY]) throw new RR.ReviewError("blocked");
   }
 
   async function noteFailure(error) {
     if (error.code === "signin") signedOut = true;
     if (error.code === "blocked") {
-      await chrome.storage.local.set({ pausedUntil: Date.now() + PAUSE_AFTER_BLOCK });
+      await chrome.storage.local.set({ [PAUSE_KEY]: Date.now() + PAUSE_AFTER_BLOCK });
     }
   }
 
@@ -35,18 +36,18 @@
 
   // Fetches pages until there are `limit` reviews. Once a page overlaps with the cached
   // reviews, those fill in the rest, so refreshing a known product usually takes one request.
-  async function fetchEntry(asin, limit, cached) {
+  async function fetchEntry(id, limit, cached) {
     await checkAllowed();
     const reviews = new Map();
     const fetched = new Set();
-    const entry = { asin, title: cached?.title, amazon: cached?.amazon, exhausted: true };
+    const entry = { id, title: cached?.title, store: cached?.store, exhausted: true };
     const snapshot = () => ({ ...entry, reviews: [...reviews.values()].sort(byNewest), fetchedAt: Date.now() });
     let pages = 0;
     try {
-      for await (const page of RR.reviewPages(asin)) {
+      for await (const page of RR.site.reviewPages(id)) {
         if (pages === 0) {
           entry.title = page.title || entry.title;
-          entry.amazon = page.amazon.rating ? page.amazon : entry.amazon;
+          entry.store = page.store.rating ? page.store : entry.store;
         }
         const before = fetched.size;
         for (const review of page.reviews) {
@@ -76,25 +77,25 @@
 
   // Returns a product's entry with at least `limit` reviews, or all there are. `force` skips
   // the freshness check.
-  async function load(asin, limit, { force = false } = {}) {
+  async function load(id, limit, { force = false } = {}) {
     if (force) signedOut = false;
-    const active = running.get(asin);
+    const active = running.get(id);
     if (active) {
       const entry = await active.catch(() => null);
       if (entry && RR.hasEnough(entry, limit)) return entry;
     }
-    const cached = (await RR.getEntries(location.host, [asin])).get(asin);
+    const cached = (await RR.getEntries(location.host, [id])).get(id);
     if (!force && cached && RR.isFresh(cached) && RR.hasEnough(cached, limit)) return cached;
 
-    const job = fetchEntry(asin, limit, cached);
-    running.set(asin, job);
+    const job = fetchEntry(id, limit, cached);
+    running.set(id, job);
     try {
       const entry = await job;
       await RR.saveEntry(location.host, entry);
       notify(entry, false);
       return entry;
     } finally {
-      if (running.get(asin) === job) running.delete(asin);
+      if (running.get(id) === job) running.delete(id);
     }
   }
 

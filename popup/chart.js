@@ -1,5 +1,5 @@
-// Draws the reviews-over-time plot: one dot per review, a trailing average line, and Amazon's
-// overall rating as a reference line.
+// Draws the reviews-over-time plot: one dot per review, a trailing average line, and the
+// shop's overall rating as a reference line.
 (() => {
   const RR = (globalThis.RecentReviews ??= {});
 
@@ -30,7 +30,7 @@
 
   // Renders into `container` and returns the trailing window size, or null when there are too
   // few dated reviews to plot.
-  function drawChart(container, reviews, amazonRating) {
+  function drawChart(container, reviews, storeRating) {
     container.replaceChildren();
     const dated = reviews.filter((r) => r.date);
     if (dated.length < 2) return null;
@@ -63,8 +63,8 @@
       const cy = y(review.rating) + jitter(review.id);
       root.append(svg("circle", { cx: x(review.date), cy, r: 4, fill: "var(--series)", "fill-opacity": 0.25 }));
     }
-    if (amazonRating) {
-      const level = y(amazonRating);
+    if (storeRating) {
+      const level = y(storeRating);
       root.append(
         svg("line", {
           x1: PLOT.left,

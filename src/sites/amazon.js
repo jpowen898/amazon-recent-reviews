@@ -1,5 +1,5 @@
-// Reads a product's reviews, newest first, from Amazon's own review pages. Requests run in the
-// Amazon tab, so they use the browser's existing Amazon session.
+// Amazon: finds ratings on its pages, and reads a product's reviews from its review pages, which
+// need the user to be signed in.
 //
 // Amazon serves the review list in more than one form, each with its own way to get page 2+:
 //   - HTML with a "show more" button, which posts a form and returns a `&&&`-separated stream
@@ -7,28 +7,43 @@
 //   - JSON embedded in a script, with the path of the next JSON page
 (() => {
   const RR = (globalThis.RecentReviews ??= {});
+  const { ReviewError, parseHtml, parseJson, parseRating, parseCount, request } = RR;
 
   const AJAX_PATH = "/portal/customer-reviews/ajax/";
   const JSON_TYPE = "application/vnd.customer-reviews.react+json";
   const JSON_VERSION = "&arpContractVersion=13&arpMobileDetails=1";
 
-  // `code` is one of: signin, blocked, layout, network.
-  class ReviewError extends Error {
-    constructor(code) {
-      super(code);
-      this.code = code;
-    }
-  }
-
-  const parseHtml = (html) => new DOMParser().parseFromString(html, "text/html");
   const textOf = (root, selector) => root.querySelector(selector)?.textContent.trim() ?? "";
 
-  function parseJson(text) {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return null;
-    }
+  const productId = () =>
+    location.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d|product-reviews)\/([A-Z0-9]{10})/)?.[1] ??
+    document.querySelector("#averageCustomerReviews[data-asin]")?.dataset.asin;
+
+  // The page can repeat its rating further down; the first one is by the title.
+  const productRating = () => document.querySelector("#acrPopover");
+
+  function placeBadge(badge) {
+    const block = productRating().closest("#averageCustomerReviews");
+    if (block) return block.append(badge);
+    const count = document.querySelector("#acrCustomerReviewText");
+    (count?.closest("a") ?? count ?? productRating()).after(badge);
+  }
+
+  const searchCards = () => [...document.querySelectorAll('[data-component-type="s-search-result"][data-asin]')];
+
+  function cardRating(card) {
+    const row = card.querySelector('[data-cy="reviews-block"] .a-row');
+    return row?.querySelector(".a-icon-alt") ? row : null;
+  }
+
+  function storeRating(root) {
+    const count =
+      root.querySelector("#acrCustomerReviewText")?.getAttribute("aria-label") ??
+      root.querySelector('[data-cy="reviews-block"] a[aria-label$="ratings"]')?.getAttribute("aria-label");
+    return {
+      rating: parseRating(root.querySelector("#acrPopover .a-icon-alt, [data-cy] .a-icon-alt")?.textContent),
+      count: parseCount(count),
+    };
   }
 
   // Reads "Reviewed in Canada on December 4, 2026" or "... on 4 December 2026".
@@ -36,9 +51,6 @@
     const date = Date.parse(`${text?.match(/ on (.+)$/)?.[1]} UTC`);
     return Number.isNaN(date) ? null : date;
   }
-
-  const parseRating = (text) => parseFloat(text) || null;
-  const parseCount = (text) => parseInt(text?.replace(/[^\d]/g, ""), 10) || null;
 
   function parseReviewElements(root) {
     return [...root.querySelectorAll('[data-hook="review"][id]')].flatMap((element) => {
@@ -63,7 +75,7 @@
     return {
       reviews: parseReviewElements(list),
       title: textOf(doc, '[data-hook="product-link"]'),
-      amazon: {
+      store: {
         rating: parseRating(textOf(doc, '[data-hook="rating-out-of-text"]')),
         count: parseCount(textOf(doc, '[data-hook="total-review-count"]')),
       },
@@ -95,7 +107,7 @@
         .filter((r) => r.id && r.rating)
         .map((r) => ({ id: r.id, rating: r.rating, date: parseDate(r.dateText) })),
       title: data.product?.productTitle,
-      amazon: { rating: data.ratings?.rating || null, count: data.ratings?.ratingCount || null },
+      store: { rating: data.ratings?.rating || null, count: data.ratings?.ratingCount || null },
       csrf: host?.csrfToken,
       nextJson: data.pagination?.nextAjaxUrl,
     };
@@ -108,25 +120,9 @@
     return data ? parseJsonPage(data, script("arp-host-bootstrap")) : parseHtmlPage(doc);
   }
 
-  async function request(path, init) {
-    const url = new URL(path, location.origin);
-    if (url.origin !== location.origin) throw new ReviewError("layout");
-    let response;
-    let text;
-    try {
-      response = await fetch(url, { credentials: "same-origin", ...init });
-      text = await response.text();
-    } catch {
-      throw new ReviewError("network");
-    }
-    if (new URL(response.url || url).pathname.startsWith("/ap/") || /<form[^>]+name="signIn"/.test(text)) {
-      throw new ReviewError("signin");
-    }
-    if ([403, 429, 503].includes(response.status) || text.includes("validateCaptcha")) {
-      throw new ReviewError("blocked");
-    }
-    if (!response.ok) throw new ReviewError("network");
-    return text;
+  function refusal(url, text) {
+    if (url.pathname.startsWith("/ap/") || /<form[^>]+name="signIn"/.test(text)) return "signin";
+    return text.includes("validateCaptcha") ? "blocked" : null;
   }
 
   // Loads the page after `page`, or returns null when there is none. `first` holds the token
@@ -136,7 +132,7 @@
     if (page.nextJson) {
       if (!page.nextJson.startsWith(AJAX_PATH)) throw new ReviewError("layout");
       headers.Accept = JSON_TYPE;
-      const body = parseJson(await request(page.nextJson + JSON_VERSION, { headers }));
+      const body = parseJson(await request(page.nextJson + JSON_VERSION, { headers, refusal }));
       return parseJsonPage(body?.payload, body?.host);
     }
     if (page.more) {
@@ -161,17 +157,29 @@
         pageNumber,
         nextPageToken,
       });
-      return parseStream(await request(`${first.ajaxUrl}ref=${reftag}`, { method: "POST", headers, body }));
+      return parseStream(await request(`${first.ajaxUrl}ref=${reftag}`, { method: "POST", headers, body, refusal }));
     }
-    if (page.nextLink) return parseHtmlPage(parseHtml(await request(page.nextLink)));
+    if (page.nextLink) return parseHtmlPage(parseHtml(await request(page.nextLink, { refusal })));
     return null;
   }
 
   // Yields pages of about 10 reviews, newest first, until Amazon has no more.
   async function* reviewPages(asin) {
-    const first = parseFirstPage(await request(`/product-reviews/${asin}?sortBy=recent`));
+    const first = parseFirstPage(await request(`/product-reviews/${asin}?sortBy=recent`, { refusal }));
     for (let page = first; page; page = await nextPage(asin, first, page)) yield page;
   }
 
-  Object.assign(RR, { ReviewError, reviewPages, parseDate, parseRating, parseCount, parseFirstPage, parseStream });
+  RR.site = {
+    name: "Amazon",
+    productId,
+    productTitle: () => document.querySelector("#productTitle")?.textContent.trim(),
+    productRating,
+    placeBadge,
+    searchCards,
+    cardId: (card) => card.dataset.asin,
+    cardTitle: (card) => card.querySelector('[data-cy="title-recipe"] h2')?.textContent.trim(),
+    cardRating,
+    storeRating,
+    reviewPages,
+  };
 })();

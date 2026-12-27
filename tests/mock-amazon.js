@@ -11,15 +11,17 @@ export function makeReviews(count, ratingAt, prefix = "R") {
   return Array.from({ length: count }, (_, i) => ({
     id: `${prefix}${i}`,
     rating: ratingAt(i),
-    dateText: `Reviewed in the United States on ${longDate(NEWEST - i * 2 * DAY)}`,
+    date: NEWEST - i * 2 * DAY,
   }));
 }
 
-const reviewHtml = ({ id, rating, dateText }) => `
-  <li class="review" data-hook="review" id="${id}">
-    <i class="a-icon a-icon-star a-star-${rating} review-rating" data-hook="review-star-rating">
-      <span class="a-icon-alt">${rating}.0 out of 5 stars</span></i>
-    <span data-hook="review-date">${dateText}</span>
+const dateText = ({ date }) => `Reviewed in the United States on ${longDate(date)}`;
+
+const reviewHtml = (review) => `
+  <li class="review" data-hook="review" id="${review.id}">
+    <i class="a-icon a-icon-star a-star-${review.rating} review-rating" data-hook="review-star-rating">
+      <span class="a-icon-alt">${review.rating}.0 out of 5 stars</span></i>
+    <span data-hook="review-date">${dateText(review)}</span>
   </li>`;
 
 const escape = (value) => JSON.stringify(value).replaceAll('"', "&quot;");
@@ -39,7 +41,6 @@ export class MockAmazon {
   handle = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.hostname !== "www.amazon.com") return route.abort();
     const html = (body) => route.fulfill({ contentType: "text/html", body: `<!doctype html><body>${body}</body>` });
 
     if (url.pathname === "/s") return html(Object.values(this.products).map(searchCard).join(""));
@@ -108,7 +109,7 @@ const jsonPage = (product, reviews, next) => ({
   payload: {
     product: { productTitle: product.title },
     ratings: { summaryAvailable: true, rating: product.rating, ratingCount: product.count },
-    reviewList: { reviews: reviews.map(({ id, rating, dateText }) => ({ id, rating, dateText })) },
+    reviewList: { reviews: reviews.map((r) => ({ id: r.id, rating: r.rating, dateText: dateText(r) })) },
     pagination: {
       nextAjaxUrl: next
         ? `/portal/customer-reviews/ajax/reviews/get/?sortBy=recent&asin=${product.asin}&pageNumber=${next}&nextPageToken=t`

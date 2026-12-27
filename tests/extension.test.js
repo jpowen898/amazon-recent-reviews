@@ -1,4 +1,4 @@
-// Loads the extension in Chromium against a mock Amazon. Uses the browser at CHROMIUM_PATH, or
+// Loads the extension in Chromium against mock shops. Uses the browser at CHROMIUM_PATH, or
 // the one from `npx playwright-core install chromium`. Branded Chrome ignores --load-extension.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { chromium } from "playwright-core";
 import { MockAmazon, makeReviews } from "./mock-amazon.js";
+import { MockWalmart } from "./mock-walmart.js";
 
 const EXTENSION = resolve(import.meta.dirname, "..");
 const OUTPUT = join(EXTENSION, "test-output");
@@ -27,6 +28,7 @@ const declining = (i) => (i < 40 ? [1, 4, 2, 5][i % 4] : [5, 5, 4, 5][i % 4]);
 let profile;
 let context;
 let amazon;
+let walmart;
 let page;
 
 before(async () => {
@@ -42,7 +44,10 @@ before(async () => {
       "--host-resolver-rules=MAP * ~NOTFOUND",
     ],
   });
-  await context.route(/^https?:/, (route) => amazon.handle(route));
+  await context.route(/^https?:/, (route) => {
+    const shop = { "www.amazon.com": amazon, "www.walmart.com": walmart }[new URL(route.request().url()).hostname];
+    return shop ? shop.handle(route) : route.abort();
+  });
   page = context.pages()[0];
 });
 
@@ -62,6 +67,7 @@ async function inExtension(action, argument) {
 
 beforeEach(async () => {
   amazon = new MockAmazon();
+  walmart = new MockWalmart();
   await page.goto("about:blank");
   await inExtension(() => chrome.storage.local.clear());
 });
@@ -189,8 +195,8 @@ test("popup shows the product's numbers, trend and plot", async () => {
   await popup.locator("#chart svg").waitFor();
   assert.equal(await popup.locator("#recent").textContent(), "4.0");
   assert.equal(await popup.locator("#recent-label").textContent(), "Latest 100 reviews");
-  assert.equal(await popup.locator("#amazon").textContent(), "4.6");
-  assert.match(await popup.locator("#amazon-label").textContent(), /11,722/);
+  assert.equal(await popup.locator("#store").textContent(), "4.6");
+  assert.match(await popup.locator("#store-label").textContent(), /^Amazon, 11,722/);
   assert.match(await popup.locator("#trend").textContent(), /Trending down/);
   assert.equal(await popup.locator("#chart circle").count(), 100);
   await popup.locator("#chart svg").hover({ position: { x: 300, y: 90 } });
@@ -223,4 +229,86 @@ test("popup lists search results and opens one", async () => {
   await popup.locator("#back").click();
   await popup.locator("#products li").first().waitFor();
   await popup.close();
+});
+
+test("Walmart product page averages the latest 100 reviews", async () => {
+  walmart.add("834290732", makeReviews(130, declining), { count: 1234 });
+  await page.goto("https://www.walmart.com/ip/Some-Product/834290732?classType=REGULAR");
+  await badge("ready").waitFor();
+  assert.equal(await badge("ready").textContent(), "Recent 4.0 (100) ▼");
+  assert.equal(walmart.requests.length, 10);
+  assert.ok(walmart.requests.every((r) => r.sort === "submission-desc"));
+
+  const popup = await openPopup();
+  await popup.locator("#chart svg").waitFor();
+  assert.equal(await popup.locator("#title").textContent(), "Walmart product 834290732");
+  assert.equal(await popup.locator("#store").textContent(), "4.7");
+  assert.equal(await popup.locator("#store-label").textContent(), "Walmart, 1,234 ratings");
+  assert.equal(await popup.locator("#chart circle").count(), 100);
+  await popup.close();
+});
+
+test("Walmart reviews stop at the last page", async () => {
+  walmart.add(
+    "834290733",
+    makeReviews(20, () => 5),
+  );
+  await page.goto("https://www.walmart.com/ip/834290733");
+  await badge("ready").waitFor();
+  assert.equal(await badge("ready").textContent(), "Recent 5.0 (20)");
+  assert.equal(walmart.requests.length, 2);
+});
+
+test("Walmart search results use the product number from the link", async () => {
+  walmart.add(
+    "834290734",
+    makeReviews(40, () => 4, "A"),
+    { sponsored: true },
+  );
+  walmart.add(
+    "834290735",
+    makeReviews(40, () => 2, "B"),
+  );
+  await page.goto("https://www.walmart.com/search?q=cable");
+  await badge("ready").nth(1).waitFor();
+  assert.deepEqual(await badge("ready").allTextContents(), ["Recent 4.0 (20)", "Recent 2.0 (20)"]);
+  assert.deepEqual([...new Set(walmart.requests.map((r) => r.id))].sort(), ["834290734", "834290735"]);
+});
+
+test("a search card reused for another product gets a new badge", async () => {
+  walmart.add(
+    "834290736",
+    makeReviews(20, () => 5, "C"),
+  );
+  walmart.add(
+    "834290737",
+    makeReviews(20, () => 1, "D"),
+  );
+  await page.goto("https://www.walmart.com/search?q=cable");
+  await badge("ready").nth(1).waitFor();
+  await page.evaluate(() => {
+    const [first, second] = document.querySelectorAll("[data-item-id]");
+    first.querySelector("a").href = second.querySelector("a").href;
+    second.remove();
+  });
+  await page.locator(".rr-ready", { hasText: "1.0" }).waitFor();
+  assert.equal(await page.locator(".rr-badge").count(), 1);
+});
+
+test("a Walmart bot check pauses Walmart only", async () => {
+  walmart.add(
+    "834290738",
+    makeReviews(20, () => 5),
+  );
+  walmart.blocked = true;
+  await page.goto("https://www.walmart.com/ip/834290738");
+  await badge("error").waitFor();
+  assert.match(await badge("error").getAttribute("title"), /Walmart is limiting/);
+
+  amazon.add(
+    "B000000010",
+    makeReviews(10, () => 5),
+  );
+  await page.goto(`${PRODUCT}B000000010`);
+  await badge("ready").waitFor();
 });
