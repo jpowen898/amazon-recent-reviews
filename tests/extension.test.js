@@ -1,0 +1,226 @@
+// Loads the extension in Chromium against a mock Amazon. Uses the browser at CHROMIUM_PATH, or
+// the one from `npx playwright-core install chromium`. Branded Chrome ignores --load-extension.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { chromium } from "playwright-core";
+import { MockAmazon, makeReviews } from "./mock-amazon.js";
+
+const EXTENSION = resolve(import.meta.dirname, "..");
+const OUTPUT = join(EXTENSION, "test-output");
+const PRODUCT = "https://www.amazon.com/dp/";
+
+// Chrome derives the id of an unpacked extension from its path.
+const extensionId = createHash("sha256")
+  .update(EXTENSION)
+  .digest("hex")
+  .slice(0, 32)
+  .replace(/./g, (digit) => String.fromCharCode(97 + parseInt(digit, 16)));
+const popupUrl = `chrome-extension://${extensionId}/popup/popup.html`;
+
+// Good reviews that turn bad for the newest 40.
+const declining = (i) => (i < 40 ? [1, 4, 2, 5][i % 4] : [5, 5, 4, 5][i % 4]);
+
+let profile;
+let context;
+let amazon;
+let page;
+
+before(async () => {
+  mkdirSync(OUTPUT, { recursive: true });
+  profile = mkdtempSync(join(tmpdir(), "recent-reviews-"));
+  context = await chromium.launchPersistentContext(profile, {
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    headless: false,
+    args: [
+      "--headless=new",
+      `--disable-extensions-except=${EXTENSION}`,
+      `--load-extension=${EXTENSION}`,
+      "--host-resolver-rules=MAP * ~NOTFOUND",
+    ],
+  });
+  await context.route(/^https?:/, (route) => amazon.handle(route));
+  page = context.pages()[0];
+});
+
+after(async () => {
+  await context?.close();
+  if (profile) rmSync(profile, { recursive: true, force: true });
+});
+
+// Runs `action` in an extension page, which can reach the extension's storage.
+async function inExtension(action, argument) {
+  const extensionPage = await context.newPage();
+  await extensionPage.goto(popupUrl);
+  const result = await extensionPage.evaluate(action, argument);
+  await extensionPage.close();
+  return result;
+}
+
+beforeEach(async () => {
+  amazon = new MockAmazon();
+  await page.goto("about:blank");
+  await inExtension(() => chrome.storage.local.clear());
+});
+
+const badge = (state) => page.locator(`.rr-badge.rr-${state}`);
+
+async function openPopup() {
+  const popup = await context.newPage();
+  await popup.setViewportSize({ width: 420, height: 600 });
+  await popup.goto(popupUrl);
+  const tab = await popup.evaluate(async () => (await chrome.tabs.query({}))[0].id);
+  await popup.goto(`${popupUrl}?tab=${tab}`);
+  return popup;
+}
+
+for (const layout of ["stream", "json", "links"]) {
+  test(`product page averages the latest 100 reviews (${layout} layout)`, async () => {
+    amazon.add("B000000001", makeReviews(130, declining), { layout });
+    await page.goto(`${PRODUCT}B000000001`);
+    await badge("ready").waitFor();
+    assert.equal(await page.locator("#top .rr-badge").count(), 1);
+    // Newest 40 average 3.0, the other 60 average 4.75.
+    assert.equal(await badge("ready").textContent(), "Recent 4.0 (100) ▼");
+    assert.equal(amazon.requests.length, 10);
+    assert.ok(amazon.requests.every((r) => r.sort === "recent"));
+  });
+}
+
+test("a product with few reviews uses all of them", async () => {
+  amazon.add(
+    "B000000002",
+    makeReviews(7, () => 4),
+  );
+  await page.goto(`${PRODUCT}B000000002`);
+  await badge("ready").waitFor();
+  assert.equal(await badge("ready").textContent(), "Recent 4.0 (7)");
+});
+
+test("a fresh cache needs no requests, and a stale one only the new page", async () => {
+  amazon.add(
+    "B000000003",
+    makeReviews(120, () => 5),
+  );
+  await page.goto(`${PRODUCT}B000000003`);
+  await badge("ready").waitFor();
+  amazon.requests = [];
+  await page.reload();
+  await badge("ready").waitFor();
+  assert.equal(amazon.requests.length, 0);
+
+  await inExtension(async () => {
+    const all = await chrome.storage.local.get(null);
+    for (const key of Object.keys(all).filter((k) => k.startsWith("product:"))) all[key].fetchedAt -= 48 * 3600e3;
+    await chrome.storage.local.set(all);
+  });
+  const newer = makeReviews(5, () => 1, "NEW");
+  amazon.products.B000000003.reviews.unshift(...newer);
+  await page.reload();
+  await page.locator(".rr-ready", { hasText: "4.8" }).waitFor();
+  assert.equal(amazon.requests.length, 1);
+});
+
+test("search results load on screen only, and open products reuse what they can", async () => {
+  for (let i = 0; i < 12; i++)
+    amazon.add(
+      `B00000010${i.toString(16).toUpperCase()}`,
+      makeReviews(60, () => 4, `S${i}-`),
+    );
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.goto("https://www.amazon.com/s?k=cable");
+  await badge("ready").first().waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator(".rr-badge").count(), 12);
+  assert.equal(await badge("ready").first().textContent(), "Recent 4.0 (20)");
+  const loaded = new Set(amazon.requests.map((r) => r.asin));
+  assert.ok(loaded.size <= 3, `loaded ${loaded.size} products`);
+  assert.equal(amazon.requests.length, loaded.size * 2);
+
+  await page.goto(`${PRODUCT}B000000100`);
+  await page.locator(".rr-ready", { hasText: "(60)" }).waitFor();
+});
+
+test("explains why reviews are missing when signed out", async () => {
+  amazon.add(
+    "B000000004",
+    makeReviews(20, () => 4),
+  );
+  amazon.mode = "signin";
+  await page.goto(`${PRODUCT}B000000004`);
+  await badge("error").waitFor();
+  assert.match(await badge("error").getAttribute("title"), /Sign in/);
+});
+
+test("stops asking after Amazon blocks a request", async () => {
+  amazon.add(
+    "B000000005",
+    makeReviews(20, () => 4),
+  );
+  amazon.mode = "blocked";
+  await page.goto(`${PRODUCT}B000000005`);
+  await badge("error").waitFor();
+  amazon.mode = "ok";
+  amazon.requests = [];
+  await page.reload();
+  await badge("error").waitFor();
+  assert.equal(amazon.requests.length, 0);
+});
+
+test("keeps the newest reviews when a later page fails", async () => {
+  amazon.add(
+    "B000000006",
+    makeReviews(100, () => 3),
+  );
+  amazon.failFromPage = 4;
+  await page.goto(`${PRODUCT}B000000006`);
+  await badge("ready").waitFor();
+  assert.equal(await badge("ready").textContent(), "Recent 3.0 (30)");
+});
+
+test("popup shows the product's numbers, trend and plot", async () => {
+  amazon.add("B000000007", makeReviews(130, declining));
+  await page.goto(`${PRODUCT}B000000007`);
+  await badge("ready").waitFor();
+  const popup = await openPopup();
+  await popup.locator("#chart svg").waitFor();
+  assert.equal(await popup.locator("#recent").textContent(), "4.0");
+  assert.equal(await popup.locator("#recent-label").textContent(), "Latest 100 reviews");
+  assert.equal(await popup.locator("#amazon").textContent(), "4.6");
+  assert.match(await popup.locator("#amazon-label").textContent(), /11,722/);
+  assert.match(await popup.locator("#trend").textContent(), /Trending down/);
+  assert.equal(await popup.locator("#chart circle").count(), 100);
+  await popup.locator("#chart svg").hover({ position: { x: 300, y: 90 } });
+  await popup.locator(".tooltip:not([hidden])").waitFor();
+  await popup.screenshot({ path: join(OUTPUT, "popup.png") });
+  await popup.emulateMedia({ colorScheme: "dark" });
+  await popup.locator("summary").click();
+  assert.ok((await popup.locator("#rows tr").count()) > 3);
+  await popup.screenshot({ path: join(OUTPUT, "popup-dark.png"), fullPage: true });
+
+  await popup.locator("#reviews").fill("50");
+  await popup.locator("#reviews").press("Enter");
+  await popup.locator("#recent-label", { hasText: "Latest 50" }).waitFor();
+  await page.locator(".rr-ready", { hasText: "(50)" }).waitFor();
+  await popup.close();
+});
+
+test("popup lists search results and opens one", async () => {
+  for (let i = 0; i < 4; i++)
+    amazon.add(
+      `B00000020${i}`,
+      makeReviews(40, () => 5 - i, `L${i}-`),
+    );
+  await page.goto("https://www.amazon.com/s?k=cable");
+  await badge("ready").first().waitFor();
+  const popup = await openPopup();
+  assert.equal(await popup.locator("#products li").count(), 4);
+  await popup.locator("#products button").nth(1).click();
+  await popup.locator("#recent-label", { hasText: "Latest 40" }).waitFor();
+  await popup.locator("#back").click();
+  await popup.locator("#products li").first().waitFor();
+  await popup.close();
+});

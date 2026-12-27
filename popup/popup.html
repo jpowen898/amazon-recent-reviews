@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Recent Reviews</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <p id="message" role="status">Loading…</p>
+
+      <section id="list" hidden>
+        <h1>Products on this page</h1>
+        <ul id="products"></ul>
+      </section>
+
+      <section id="detail" hidden>
+        <button id="back" class="link" hidden>← All products</button>
+        <h1 id="title"></h1>
+        <div class="stats">
+          <div>
+            <div class="value" id="recent"></div>
+            <div class="label" id="recent-label"></div>
+          </div>
+          <div>
+            <div class="value" id="amazon"></div>
+            <div class="label" id="amazon-label"></div>
+          </div>
+        </div>
+        <p id="trend"></p>
+        <figure>
+          <figcaption id="caption"></figcaption>
+          <div id="chart"></div>
+        </figure>
+        <details id="periods">
+          <summary>Average by period</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>Reviews</th>
+                <th>Average</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </details>
+        <p class="note">
+          Recent averages use written reviews only. Amazon's rating also counts star-only ratings, so the two can differ
+          without any trend.
+        </p>
+        <p class="note"><span id="updated"></span> <button id="refresh" class="link">Refresh</button></p>
+      </section>
+    </main>
+
+    <footer>
+      <label>Latest <input id="reviews" type="number" min="10" max="500" step="10" /> reviews</label>
+      <label>
+        In search results
+        <select id="searchReviews">
+          <option value="0">off</option>
+          <option value="10">latest 10</option>
+          <option value="20">latest 20</option>
+          <option value="50">latest 50</option>
+          <option value="100">latest 100</option>
+        </select>
+      </label>
+    </footer>
+
+    <script src="../src/stats.js"></script>
+    <script src="../src/store.js"></script>
+    <script src="chart.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

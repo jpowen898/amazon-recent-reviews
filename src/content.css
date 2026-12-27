@@ -1,0 +1,29 @@
+/* Badge shown beside Amazon's own rating. */
+.rr-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid #c2c2c2;
+  border-radius: 9px;
+  background: #fff;
+  color: #191919;
+  font-size: 12px;
+  line-height: 17px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.rr-loading,
+.rr-empty,
+.rr-error {
+  color: #666;
+  border-style: dashed;
+}
+
+.rr-down {
+  color: #dc3c3d;
+}
+
+.rr-up {
+  color: #006c10;
+}
