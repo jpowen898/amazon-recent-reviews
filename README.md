@@ -11,6 +11,10 @@ can see whether a product with a good overall rating has been getting worse.
 - **Toolbar popup:** the average, the trend, a plot of reviews over time, and averages by period. On
   a search page it lists the results first.
 
+![A product page with the badge beside Amazon's rating and the popup open](docs/product-page.png)
+
+![Search results, each with a badge](docs/search-results.png)
+
 ## Install
 
 1. Clone this repo, or download and unzip it.
