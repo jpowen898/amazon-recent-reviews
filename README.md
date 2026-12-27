@@ -60,3 +60,7 @@ npm test
 ```
 
 Set `CHROMIUM_PATH` to use a Chromium that is already installed.
+
+## License
+
+[MIT](LICENSE)
