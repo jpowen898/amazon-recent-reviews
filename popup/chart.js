@@ -2,19 +2,13 @@
 // shop's overall rating as a reference line.
 (() => {
   const RR = (globalThis.RecentReviews ??= {});
+  const { svg } = RR;
 
   const WIDTH = 388;
   const HEIGHT = 190;
-  const PLOT = { left: 18, right: WIDTH - 10, top: 12, bottom: HEIGHT - 24 };
+  const PLOT = { left: 18, right: WIDTH - 28, top: 12, bottom: HEIGHT - 24 };
   const JITTER = 7;
   const DAY = 864e5;
-
-  function svg(name, attributes = {}, text) {
-    const element = document.createElementNS("http://www.w3.org/2000/svg", name);
-    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
-    if (text) element.textContent = text;
-    return element;
-  }
 
   const formatDate = (date, options) => new Date(date).toLocaleDateString(undefined, { timeZone: "UTC", ...options });
 
@@ -61,7 +55,7 @@
 
     for (const review of dated) {
       const cy = y(review.rating) + jitter(review.id);
-      root.append(svg("circle", { cx: x(review.date), cy, r: 4, fill: "var(--series)", "fill-opacity": 0.25 }));
+      root.append(svg("circle", { cx: x(review.date), cy, r: 4, fill: "var(--muted)", "fill-opacity": 0.22 }));
     }
     if (storeRating) {
       const level = y(storeRating);
@@ -82,7 +76,13 @@
       const stroke = { fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round" };
       root.append(
         svg("polyline", { points, ...stroke, stroke: "var(--surface)", "stroke-width": 6 }),
-        svg("polyline", { points, ...stroke, stroke: "var(--series)", "stroke-width": 2 }),
+        svg("polyline", { points, ...stroke, stroke: "var(--series)", "stroke-width": 2.5 }),
+      );
+      const last = line.at(-1);
+      const end = { cx: x(last.date), cy: y(last.value) };
+      root.append(
+        svg("circle", { ...end, r: 5, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2 }),
+        svg("text", { x: end.cx + 9, y: end.cy + 4, class: "end-label" }, last.value.toFixed(1)),
       );
     }
 

@@ -3,8 +3,10 @@
 A Chrome and Brave extension that averages a product's most recent reviews (100 by default), so you
 can see whether a product with a good overall rating has been getting worse.
 
-- **Product pages:** a badge beside the shop's rating, such as `Recent 4.0 (100) ▼`. The number in
+- **Product pages:** a badge beside the shop's rating, such as `Recent 3.6 (100) ▼`. The number in
   brackets is how many reviews were used. An arrow appears only for a clear trend.
+- **At a glance:** a red stop sign means the recent average is below 4 stars, or more than 0.5 under
+  the shop's rating. Anything else gets a green check.
 - **Search results:** the same badge on each result, from its latest 20 reviews.
 - **Toolbar popup:** the average, the trend, a plot of reviews over time, and averages by period. On
   a search page it lists the results first.

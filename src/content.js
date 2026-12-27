@@ -17,8 +17,8 @@
   const visible = new Set(); // search badges on screen
   const waiting = new Set(); // search badges still to load
 
-  function describe({ count, average, trend }) {
-    const lines = [`Average of the ${count} most recent written reviews: ${average.toFixed(2)}`];
+  function describe({ count, average, trend }, verdict) {
+    const lines = [verdict.text, `Average of the ${count} most recent written reviews: ${average.toFixed(2)}`];
     if (trend) {
       const label = { down: "Trending down", up: "Trending up", flat: "No clear trend" }[trend.direction];
       lines.push(
@@ -29,25 +29,37 @@
     return lines.join("\n");
   }
 
-  function setBadge(badge, state, text, title, arrow) {
+  function setBadge(badge, state, content, title) {
     badge.className = `rr-badge rr-${state}`;
     badge.title = title;
-    badge.textContent = text;
-    if (arrow) {
-      const mark = document.createElement("span");
-      mark.className = `rr-${arrow}`;
-      mark.textContent = arrow === "down" ? " ▼" : " ▲";
-      badge.append(mark);
-    }
+    badge.replaceChildren(...[content].flat());
+  }
+
+  function part(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = text;
+    return element;
   }
 
   function showEntry(badge, entry, loading) {
-    const summary = RR.summarize(entry.reviews, badges.get(badge).limit);
+    const { limit, card } = badges.get(badge);
+    const summary = RR.summarize(entry.reviews, limit);
     if (!summary.count) return setBadge(badge, "empty", "No recent reviews", "No written reviews found");
-    const direction = summary.trend?.direction;
-    const arrow = !loading && direction !== "flat" ? direction : null;
-    const text = `Recent ${summary.average.toFixed(1)} (${summary.count}${loading ? "…" : ""})`;
-    setBadge(badge, loading ? "loading" : "ready", text, describe(summary), arrow);
+    const average = summary.average.toFixed(1);
+    if (loading) return setBadge(badge, "loading", `Recent ${average} (${summary.count}…)`, "Loading recent reviews");
+
+    const storeRating = site.storeRating(card ?? document).rating ?? entry.store?.rating;
+    const verdict = RR.verdict(summary.average, storeRating, site.name);
+    const content = [
+      RR.icon(verdict.sign),
+      part("span", "", "Recent "),
+      part("b", "", average),
+      part("span", "rr-count", ` (${summary.count})`),
+    ];
+    const arrow = { down: " ▼", up: " ▲" }[summary.trend?.direction];
+    if (arrow) content.push(part("span", "rr-arrow", arrow));
+    setBadge(badge, `ready rr-${verdict.sign}`, content, describe(summary, verdict));
   }
 
   function showError(badge, error) {

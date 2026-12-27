@@ -6,6 +6,8 @@
   const MIN_TREND_REVIEWS = 20;
   const MIN_TREND_DELTA = 0.2;
   const TREND_Z = 1.64; // 90% confidence
+  const MIN_GOOD_AVERAGE = 4;
+  const MAX_DROP = 0.5;
 
   const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
 
@@ -34,6 +36,18 @@
     return { used, count: used.length, average: mean(used.map((r) => r.rating)), trend: trend(used) };
   }
 
+  // Rates a recent average: a stop sign when it is low or well under the shop's rating, otherwise
+  // a check. Works in tenths of a star, as displayed, so the sign always agrees with the numbers.
+  function verdict(average, storeRating, storeName) {
+    const tenths = (rating) => Math.round(Number(rating.toFixed(1)) * 10);
+    const drop = storeRating ? tenths(storeRating) - tenths(average) : 0;
+    const reasons = [];
+    if (tenths(average) < MIN_GOOD_AVERAGE * 10) reasons.push(`below ${MIN_GOOD_AVERAGE} stars`);
+    if (drop > MAX_DROP * 10) reasons.push(`${(drop / 10).toFixed(1)} under ${storeName}'s rating`);
+    if (reasons.length) return { sign: "stop", text: `Recent reviews are ${reasons.join(" and ")}` };
+    return { sign: "check", text: "Recent reviews are holding up" };
+  }
+
   // Average of each review and the `window - 1` before it, oldest first. Points start once a
   // full window is available.
   function trailingAverage(reviews, window) {
@@ -46,5 +60,5 @@
     return points;
   }
 
-  Object.assign(RR, { mean, summarize, trailingAverage });
+  Object.assign(RR, { mean, summarize, trailingAverage, verdict });
 })();

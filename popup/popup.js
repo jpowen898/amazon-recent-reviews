@@ -15,6 +15,13 @@
   function showMessage(text) {
     $("message").textContent = text;
     $("message").hidden = !text;
+    $("progress").hidden = true;
+  }
+
+  function showProgress(count) {
+    showMessage(count === null ? "" : `Loading… ${count} of ${settings.reviews} reviews`);
+    $("progress").hidden = count === null;
+    $("progress-bar").style.width = `${(100 * count) / settings.reviews}%`;
   }
 
   function showView(name) {
@@ -22,16 +29,37 @@
     $("detail").hidden = name !== "detail";
   }
 
+  function element(tag, className, text = "") {
+    const created = document.createElement(tag);
+    created.className = className;
+    created.textContent = text;
+    return created;
+  }
+
   const productTitle = (product) => product.title || product.id;
 
-  function trendText(trend) {
-    if (!trend) return ["Not enough reviews to judge a trend."];
-    const detail = `newest ${trend.half} average ${trend.newer.toFixed(1)}, the ${trend.half} before ${trend.older.toFixed(1)}`;
-    if (trend.direction === "flat") return [`No clear trend: ${detail}`];
-    const mark = document.createElement("span");
-    mark.className = `mark-${trend.direction}`;
-    mark.textContent = trend.direction === "down" ? "▼ " : "▲ ";
-    return [mark, `Trending ${trend.direction}: ${detail}`];
+  function renderTrend(trend) {
+    const change = trend && Math.abs(trend.delta).toFixed(1);
+    const [value, label] = !trend
+      ? ["–", "Too few for a trend"]
+      : {
+          down: [`▼ ${change}`, `vs the ${trend.half} before`],
+          up: [`▲ ${change}`, `vs the ${trend.half} before`],
+          flat: ["Steady", "No clear trend"],
+        }[trend.direction];
+    $("trend").textContent = value;
+    $("trend-label").textContent = label;
+    $("trend").parentElement.title = trend
+      ? `Newest ${trend.half} average ${trend.newer.toFixed(1)}, the ${trend.half} before ${trend.older.toFixed(1)}`
+      : "";
+  }
+
+  function renderVerdict(average, storeRating, loading) {
+    const { sign, text } = RR.verdict(average, storeRating, page.site);
+    $("verdict").className = loading ? "" : sign;
+    $("verdict").querySelector(".headline").hidden = loading;
+    $("sign").replaceChildren(RR.icon(sign, "sign-large"));
+    $("verdict-text").textContent = text;
   }
 
   // Groups by week for short histories and by month or year for longer ones.
@@ -68,7 +96,7 @@
       showView(null);
       return showMessage("This product has no written reviews.");
     }
-    showMessage(loading ? `Loading… ${summary.count} of ${settings.reviews} reviews` : "");
+    showProgress(loading ? summary.count : null);
     showView("detail");
     $("back").hidden = page.kind !== "search";
     $("title").textContent = productTitle({ ...selected, title: selected.title || entry.title });
@@ -77,16 +105,16 @@
     $("recent").textContent = summary.average.toFixed(1);
     $("recent-label").textContent = `Latest ${summary.count} reviews`;
     $("store").textContent = store.rating?.toFixed(1) ?? "–";
-    $("store-label").textContent = store.count
-      ? `${page.site}, ${store.count.toLocaleString()} ratings`
-      : `${page.site}'s rating`;
-    $("trend").replaceChildren(...trendText(summary.trend));
+    $("store-label").textContent = store.count ? `${page.site} (${store.count.toLocaleString()})` : page.site;
+    renderVerdict(summary.average, store.rating, loading);
+    renderTrend(summary.trend);
 
     const window = RR.drawChart($("chart"), summary.used, store.rating);
-    const reference = store.rating ? ` Dashed: ${page.site}'s ${store.rating.toFixed(1)}.` : "";
-    $("caption").textContent = window
-      ? `Dots: reviews. Line: average of the last ${window}.${reference}`
-      : "Not enough dated reviews to plot.";
+    $("legend").hidden = !window;
+    if (!window) $("chart").textContent = "Not enough dated reviews to plot.";
+    $("legend-average").textContent = `Average of last ${window}`;
+    $("legend-store").hidden = !store.rating;
+    $("legend-store-text").textContent = `${page.site} ${store.rating?.toFixed(1)}`;
     $("rows").replaceChildren(
       ...periodRows(summary.used).map((cells) => {
         const row = document.createElement("tr");
@@ -120,14 +148,12 @@
         const cached = entries.get(product.id);
         const { average, count } = RR.summarize(cached?.reviews ?? [], settings.reviews);
         const button = document.createElement("button");
-        const name = document.createElement("span");
-        name.className = "name";
-        name.textContent = productTitle(product);
-        const scores = document.createElement("span");
-        scores.className = "scores";
-        const recent = count ? `recent ${average.toFixed(1)} (${count})` : "recent –";
-        scores.textContent = `${recent} · ${page.site} ${product.store.rating.toFixed(1)}`;
-        button.append(name, scores);
+        const sign = count
+          ? RR.icon(RR.verdict(average, product.store.rating, page.site).sign, "sign-small")
+          : element("span", "no-sign");
+        const scores = element("span", "scores", ` · ${page.site} ${product.store.rating.toFixed(1)}`);
+        scores.prepend(element("b", "", count ? average.toFixed(1) : "–"));
+        button.append(sign, element("span", "name", productTitle(product)), scores);
         button.addEventListener("click", () => select(product));
         const item = document.createElement("li");
         item.append(button);

@@ -72,6 +72,7 @@ beforeEach(async () => {
   await inExtension(() => chrome.storage.local.clear());
 });
 
+const signOf = (locator) => locator.evaluate((element) => element.className.match(/rr-(stop|check)/)?.[1]);
 const badge = (state) => page.locator(`.rr-badge.rr-${state}`);
 
 async function openPopup() {
@@ -196,11 +197,15 @@ test("popup shows the product's numbers, trend and plot", async () => {
   assert.equal(await popup.locator("#recent").textContent(), "4.0");
   assert.equal(await popup.locator("#recent-label").textContent(), "Latest 100 reviews");
   assert.equal(await popup.locator("#store").textContent(), "4.6");
-  assert.match(await popup.locator("#store-label").textContent(), /^Amazon, 11,722/);
-  assert.match(await popup.locator("#trend").textContent(), /Trending down/);
-  assert.equal(await popup.locator("#chart circle").count(), 100);
+  assert.match(await popup.locator("#store-label").textContent(), /^Amazon \(11,722\)$/);
+  assert.equal(await popup.locator("#verdict.stop svg").getAttribute("aria-label"), "Stop");
+  assert.match(await popup.locator("#verdict-text").textContent(), /0\.6 under Amazon's rating/);
+  assert.match(await popup.locator("#trend").textContent(), /^▼ 1\.\d$/);
+  assert.equal(await popup.locator("#chart circle[fill-opacity]").count(), 100);
   await popup.locator("#chart svg").hover({ position: { x: 300, y: 90 } });
   await popup.locator(".tooltip:not([hidden])").waitFor();
+  // Browsers cap popups at 600px and add scrollbars beyond that.
+  assert.ok((await popup.evaluate(() => document.body.scrollHeight)) <= 600);
   await popup.screenshot({ path: join(OUTPUT, "popup.png") });
   await popup.emulateMedia({ colorScheme: "dark" });
   await popup.locator("summary").click();
@@ -224,6 +229,8 @@ test("popup lists search results and opens one", async () => {
   await badge("ready").first().waitFor();
   const popup = await openPopup();
   assert.equal(await popup.locator("#products li").count(), 4);
+  await popup.locator("#products svg").first().waitFor();
+  await popup.screenshot({ path: join(OUTPUT, "popup-list.png") });
   await popup.locator("#products button").nth(1).click();
   await popup.locator("#recent-label", { hasText: "Latest 40" }).waitFor();
   await popup.locator("#back").click();
@@ -243,8 +250,8 @@ test("Walmart product page averages the latest 100 reviews", async () => {
   await popup.locator("#chart svg").waitFor();
   assert.equal(await popup.locator("#title").textContent(), "Walmart product 834290732");
   assert.equal(await popup.locator("#store").textContent(), "4.7");
-  assert.equal(await popup.locator("#store-label").textContent(), "Walmart, 1,234 ratings");
-  assert.equal(await popup.locator("#chart circle").count(), 100);
+  assert.equal(await popup.locator("#store-label").textContent(), "Walmart (1,234)");
+  assert.equal(await popup.locator("#chart circle[fill-opacity]").count(), 100);
   await popup.close();
 });
 
@@ -263,7 +270,7 @@ test("Walmart search results use the product number from the link", async () => 
   walmart.add(
     "834290734",
     makeReviews(40, () => 4, "A"),
-    { sponsored: true },
+    { sponsored: true, rating: 4.4 },
   );
   walmart.add(
     "834290735",
@@ -272,6 +279,8 @@ test("Walmart search results use the product number from the link", async () => 
   await page.goto("https://www.walmart.com/search?q=cable");
   await badge("ready").nth(1).waitFor();
   assert.deepEqual(await badge("ready").allTextContents(), ["Recent 4.0 (20)", "Recent 2.0 (20)"]);
+  assert.equal(await signOf(badge("ready").first()), "check");
+  assert.equal(await signOf(badge("ready").nth(1)), "stop");
   assert.deepEqual([...new Set(walmart.requests.map((r) => r.id))].sort(), ["834290734", "834290735"]);
 });
 

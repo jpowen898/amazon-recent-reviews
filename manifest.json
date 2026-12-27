@@ -24,6 +24,7 @@
       ],
       "js": [
         "src/stats.js",
+        "src/icons.js",
         "src/store.js",
         "src/request.js",
         "src/loader.js",
@@ -37,6 +38,7 @@
       "matches": ["https://www.walmart.com/*"],
       "js": [
         "src/stats.js",
+        "src/icons.js",
         "src/store.js",
         "src/request.js",
         "src/loader.js",

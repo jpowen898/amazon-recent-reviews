@@ -1,29 +1,68 @@
 /* Badge shown beside the shop's own rating. */
 .rr-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
   margin-left: 6px;
-  padding: 0 6px;
-  border: 1px solid #c2c2c2;
-  border-radius: 9px;
-  background: #fff;
-  color: #191919;
+  padding: 0 8px 0 3px;
+  border-radius: 10px;
+  background: #f0f0f0;
+  color: #555;
   font-size: 12px;
-  line-height: 17px;
+  font-weight: 400;
+  line-height: 20px;
   white-space: nowrap;
   vertical-align: middle;
+  cursor: default;
+}
+
+.rr-badge b {
+  font-weight: 700;
+}
+
+.rr-badge .rr-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.rr-badge .rr-count {
+  opacity: 0.75;
+}
+
+.rr-badge .rr-arrow {
+  font-size: 9px;
+}
+
+.rr-stop {
+  background: #fde8e8;
+  color: #8c1a1b;
+}
+
+.rr-check {
+  background: #e3f5e6;
+  color: #0b551a;
 }
 
 .rr-loading,
 .rr-empty,
 .rr-error {
-  color: #666;
-  border-style: dashed;
+  padding-left: 8px;
 }
 
-.rr-down {
-  color: #dc3c3d;
+.rr-loading {
+  animation: rr-pulse 1.2s ease-in-out infinite alternate;
 }
 
-.rr-up {
-  color: #006c10;
+@keyframes rr-pulse {
+  to {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rr-loading {
+    animation: none;
+  }
 }
